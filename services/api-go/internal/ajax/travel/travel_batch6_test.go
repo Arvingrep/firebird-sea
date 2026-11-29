@@ -229,6 +229,10 @@ func TestPaySuccessWritesUsePayOrderLog(t *testing.T) {
 			AddRow("7", "1", "5", "10", "20", "0", "3", "2", "100", "3", "0", "0"))
 	mock.ExpectQuery("SELECT `id`, `title`, `hotelid` FROM `huoniao_travel_hotelroom`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "hotelid"}).AddRow("3", "房间", "9"))
+	// paySuccess 内部 detailCall(s.hotelDetail) 会查 hotel 主表；返回空行走 no-data，
+	// 否则这条未预期查询会在 ordered 模式下打乱后续所有写 Expect 的对齐。
+	mock.ExpectQuery("SELECT `id`, `title`, `userid`, `company`, `pics`, `price`.*FROM `huoniao_travel_hotel`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "userid", "company", "pics", "price"}))
 	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `orderstate` = 1").
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "TT1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -241,6 +245,22 @@ func TestPaySuccessWritesUsePayOrderLog(t *testing.T) {
 	mock.ExpectExec("INSERT INTO `huoniao_member_point`").
 		WithArgs("1", "5", "支付旅游订单TT1", sqlmock.AnyArg(), "10").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	// money 分支（ubalance=10>0）：扣余额、加冻结（totalPrice=ubalance=10）、
+	// 查 pay_log.id、写 money 流水。全部带金额断言——写错金额会让 Expect 失配，
+	// sqlmock 返回 error， ExpectationsWereMet 随即报错，不再「吞错误假绿」。
+	mock.ExpectExec("UPDATE `huoniao_member` SET `money` = `money` -").
+		WithArgs("10", "1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_member` SET `freeze` = `freeze` +").
+		WithArgs(float64(10), "1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("SELECT `id` FROM `huoniao_pay_log` WHERE `body` = \\? AND `state` = 1").
+		WithArgs("TT1").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("55"))
+	mock.ExpectExec("INSERT INTO `huoniao_member_money`").
+		WithArgs(sqlmock.AnyArg(), float64(10), "支付旅游订单TT1", sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "TT1", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec("INSERT INTO `huoniao_travelquan`").
 		WithArgs("7", sqlmock.AnyArg(), sqlmock.AnyArg(), "0").
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -251,6 +271,8 @@ func TestPaySuccessWritesUsePayOrderLog(t *testing.T) {
 	for _, needle := range []string{
 		"UPDATE `huoniao_travel_order` SET `orderstate` = 1",
 		"UPDATE `huoniao_travel_hotelroom` SET `valid` = 1",
+		"UPDATE `huoniao_member` SET `money` = `money` -",
+		"UPDATE `huoniao_member` SET `freeze` = `freeze` +",
 		"INSERT INTO `huoniao_member_money`",
 		"INSERT INTO `huoniao_travelquan`",
 	} {
@@ -267,6 +289,11 @@ func TestRefundPayBonusLiteral(t *testing.T) {
 		WithArgs("7", sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(cols).AddRow("7", "TT1", "0", "3", "1", "0", "5", "huoniao_bonus", "1", "1"))
 	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `ret-state` = 0, `orderstate` = 9").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	// bonus 分支（money=balance0+payprice5=5）：加消费金 +5 带金额断言；
+	// 之前缺此 Expect，UPDATE 被 sqlmock 拒绝且错误被吞，测试假绿。
+	mock.ExpectExec("UPDATE `huoniao_member` SET `bonus` = `bonus` +").
+		WithArgs("5", "1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `huoniao_member_bonus`").
 		WithArgs("1", "5", "旅游订单退回(消费金退款:5)：TT1", sqlmock.AnyArg(), "7").

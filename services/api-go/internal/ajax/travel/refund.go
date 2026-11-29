@@ -203,12 +203,10 @@ func (s *Service) operOrder(req *ajax.Request) ajax.Response {
 		"service", "member", "type", "user", "template", "orderdetail", "action", "travel", "id", id))
 	// $money 在构造 $tuikuan 时未赋值 → money_amount=null；布尔/零是 int，
 	// $point 来自 DB 是字符串。
-	payName := ""
-	if truthy(point) {
-		payName = "积分"
-	}
+	// PHP travel.class.php:8179 恒序列化 paytype='余额'（与 point 无关）；
+	// key 名 PHP 亦为 truemoneysy（同样拼写），逐字节对齐。
 	tuikuanMap := newOmap()
-	tuikuanMap.set("paytype", payName)
+	tuikuanMap.set("paytype", "余额")
 	tuikuanMap.set("truemoneysy", 0)
 	tuikuanMap.set("money_amount", nil)
 	tuikuanMap.set("point", point)
