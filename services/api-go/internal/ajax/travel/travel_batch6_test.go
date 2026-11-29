@@ -288,6 +288,11 @@ func TestRefundPayBonusLiteral(t *testing.T) {
 	mock.ExpectQuery("SELECT o.`id`, o.`ordernum`, o.`point`, o.`proid`, o.`type`, o.`balance`, o.`payprice`, o.`paytype`, o.`procount`, o.`userid` FROM `huoniao_travel_order` o LEFT JOIN `huoniao_travel_store`").
 		WithArgs("7", sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(cols).AddRow("7", "TT1", "0", "3", "1", "0", "5", "huoniao_bonus", "1", "1"))
+	// type=1 先回退门票销量（sale = sale - procount=1, proid=3）；此前缺此
+	// Expect，UPDATE 被 sqlmock 拒绝且错误被吞，测试假绿。
+	mock.ExpectExec("UPDATE `huoniao_travel_ticketinfo` SET `sale` = `sale` - 1").
+		WithArgs("3").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `ret-state` = 0, `orderstate` = 9").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	// bonus 分支（money=balance0+payprice5=5）：加消费金 +5 带金额断言；

@@ -428,8 +428,10 @@ func (s *Service) deal(req *ajax.Request) ajax.Response {
 	typ := phpInt(req.Params.Get("type"))
 	proid := phpInt(req.Params.Get("proid"))
 	procount := phpInt(req.Params.Get("procount"))
-	walktime := getMkTimeCalc(req.Params.Get("walktime"))
-	departuretime := getMkTimeCalc(req.Params.Get("departuretime"))
+	// PHP GetMkTime 对纯数字串原样返回（时间戳），getMkTimeCalc 会误当日期解析。
+	// 用数字感知的 phpGetMkTime，与 specialtime 的 stime/etime（order.go）同口径。
+	walktime := phpGetMkTime(req.Params.Get("walktime"))
+	departuretime := phpGetMkTime(req.Params.Get("departuretime"))
 	usePinput := phpInt(req.ParamsEscaped.Get("usePinput"))
 	userpoint := phpFloatVal(s.memberField(req, "", "point"))
 	note := operFiltered(req.ParamsEscaped.Get("note"))
@@ -502,7 +504,7 @@ func (s *Service) deal(req *ajax.Request) ajax.Response {
 			if !isMap {
 				continue
 			}
-			if walktime >= getMkTimeCalc(asString(m["stime"])) && walktime < getMkTimeCalc(asString(m["etime"])) {
+			if walktime >= phpGetMkTime(asString(m["stime"])) && walktime < phpGetMkTime(asString(m["etime"])) {
 				prices = append(prices, phpFloatVal(asString(m["price"])))
 			}
 		}
