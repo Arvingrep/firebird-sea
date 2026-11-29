@@ -372,3 +372,36 @@ func TestCreatePayFormEarlyDie(t *testing.T) {
 		t.Fatal("支付失败路径不应写 pay_log")
 	}
 }
+
+// TestDealHotelSpecialtimeNumericTimestamp 回归 R7 P2：hotel specialtime 的
+// stime/etime 是数字时间戳时，PHP GetMkTime 原样返回；若误用 getMkTimeCalc
+// 当日期解析则区间不命中，price 会退化为 yprice=100。断言 payprice=50 区分两者。
+func TestDealHotelSpecialtimeNumericTimestamp(t *testing.T) {
+	svc, mock, _ := newBatch6Tracked(t, 1, map[string]any{"id": "1", "is_staff": 0, "point": "0", "money": "0"})
+	// a:1:{i:0;a:3:{s:5:"stime";s:10:"1699999999";s:5:"etime";s:10:"1700000001";s:5:"price";s:2:"50";}}
+	special := `a:1:{i:0;a:3:{s:5:"stime";s:10:"1699999999";s:5:"etime";s:10:"1700000001";s:5:"price";s:2:"50";}}`
+	cols := []string{"id", "title", "hotelid", "price", "specialtime"}
+	mock.ExpectQuery("SELECT `id`, `title`, `hotelid`, `price`, `specialtime` FROM `huoniao_travel_hotelroom`").
+		WithArgs().
+		WillReturnRows(sqlmock.NewRows(cols).AddRow("3", "房间", "9", "100", special))
+	// paySuccess 内部 detailCall(hotelDetail) 查询走空行
+	mock.ExpectQuery("FROM `huoniao_travel_hotel`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "title"}))
+	// INSERT travel_order：orderprice=float64(50)、payprice="50"（特价），
+	// 若把数字时间戳当日期解析则退化为 yprice=100，断言区分两者。
+	mock.ExpectExec("INSERT INTO `huoniao_travel_order`").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), 3, sqlmock.AnyArg(), sqlmock.AnyArg(), 1,
+			sqlmock.AnyArg(), sqlmock.AnyArg(), float64(50), "50", 3,
+			sqlmock.AnyArg(), int64(1700000000), sqlmock.AnyArg(), int64(1700086400),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	got := serveParams(t, svc, "deal", url.Values{
+		"type": {"3"}, "proid": {"3"}, "procount": {"1"},
+		"walktime": {"1700000000"}, "departuretime": {"1700086400"},
+	})
+	// ordernum 随机，无法整串比对；断言 state=100 且 order_amount 是特价 50.00。
+	if !strings.Contains(got, `"state":100`) || !strings.Contains(got, `"order_amount":"50.00"`) {
+		t.Fatalf("deal 响应 = %s（应 state=100 且特价 50.00）", got)
+	}
+}

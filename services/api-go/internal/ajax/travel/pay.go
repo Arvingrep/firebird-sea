@@ -560,7 +560,9 @@ func (s *Service) deal(req *ajax.Request) ajax.Response {
 				if !isMap {
 					continue
 				}
-				st, et := getMkTimeCalc(asString(m["stime"])), getMkTimeCalc(asString(m["etime"]))
+				// 与 ticket 分支 / order.go 同口径：specialtime 的 stime/etime 走
+				// 数字感知的 phpGetMkTime（纯数字时间戳不可当日期解析）。
+				st, et := phpGetMkTime(asString(m["stime"])), phpGetMkTime(asString(m["etime"]))
 				sp := phpFloatVal(asString(m["price"]))
 				for _, v := range times {
 					if v >= st && v < et {
