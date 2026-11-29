@@ -8,6 +8,7 @@ package travel
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"math"
 	"net/url"
 	"strconv"
@@ -330,7 +331,7 @@ func (s *Service) refundPay(req *ajax.Request) ajax.Response {
 		bonus := s.memberField(req, uidStr, "bonus")
 		s.execWrite(ctx,
 			"INSERT INTO `"+s.prefix+"member_bonus` (`userid`, `type`, `amount`, `info`, `date`,`ordertype`,`balance`) VALUES (?, '1', ?, ?, ?, 'travel', ?)",
-			uidStr, r.str("payprice"), "旅游订单退回(消费金退款:$payprice)：$ordernum", date, bonus)
+			uidStr, r.str("payprice"), fmt.Sprintf("旅游订单退回(消费金退款:%s)：%s", r.str("payprice"), r.str("ordernum")), date, bonus)
 	}
 	return respOK(infoBonusRefundOK)
 }
@@ -392,7 +393,9 @@ func (s *Service) useQuan(req *ajax.Request) ajax.Response {
 		verify := s.verifyQuan(&sub)
 		// PHP `if(!is_array($verify))`：成功/错误数组都跳过，只有隐式 null
 		//（verifyQuan 的 type3 未过期分支）落到消费逻辑；Go 用 102 表示 null。
-		if verify.State != stateNoData {
+		// PHP verifyQuan：成功返回字符串、隐式 null 返回 null → !is_array 为真；
+		// 错误返回 array(state=200,...) → is_array 为真 → 跳过。
+		if verify.State != ajax.StateOK && verify.State != stateNoData {
 			continue
 		}
 		if !s.execWrite(ctx, "UPDATE `"+s.prefix+"travelquan` SET `usedate` = ? WHERE `cardnum` = ?", now, value) {

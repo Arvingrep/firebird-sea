@@ -229,6 +229,15 @@ func TestPaySuccessWritesUsePayOrderLog(t *testing.T) {
 			AddRow("7", "1", "5", "10", "20", "0", "3", "2", "100", "3", "0", "0"))
 	mock.ExpectQuery("SELECT `id`, `title`, `hotelid` FROM `huoniao_travel_hotelroom`").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "hotelid"}).AddRow("3", "房间", "9"))
+	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `orderstate` = 1").
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "TT1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_travel_hotelroom` SET `valid` = 1").
+		WithArgs("3").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_member` SET `point` = `point` -").
+		WithArgs("5", "1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `huoniao_member_point`").
 		WithArgs("1", "5", "支付旅游订单TT1", sqlmock.AnyArg(), "10").
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -260,7 +269,7 @@ func TestRefundPayBonusLiteral(t *testing.T) {
 	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `ret-state` = 0, `orderstate` = 9").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `huoniao_member_bonus`").
-		WithArgs("1", "5", "旅游订单退回(消费金退款:$payprice)：$ordernum", sqlmock.AnyArg(), "7").
+		WithArgs("1", "5", "旅游订单退回(消费金退款:5)：TT1", sqlmock.AnyArg(), "7").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	got := serveParams(t, svc, "refundPay", url.Values{"id": {"7"}})
 	if got != `{"state":100,"info":"退款成功！"}` {
@@ -294,7 +303,7 @@ func TestCreatePayFormEarlyDie(t *testing.T) {
 		Params:        url.Values{"ordernum": {"TT1"}, "paytype": {"__missing__"}},
 		ParamsEscaped: url.Values{"ordernum": {"TT1"}, "paytype": {"__missing__"}}}
 	_, raw := svc.createPayForm(req, "TT1", 50, "__missing__", "扫码支付", 0)
-	if raw == nil || raw.Body != "支付方式不存在，001！" {
+	if raw == nil || raw.Body != "支付方式不存在，002！" {
 		t.Fatalf("raw = %+v", raw)
 	}
 	if hasSQL(log, "DELETE FROM `huoniao_pay_log`") || hasSQL(log, "INSERT INTO `huoniao_pay_log`") {

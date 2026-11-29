@@ -19,6 +19,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +40,7 @@ const (
 	infoOrderGone        = "订单不存在，或已经删除！"
 	infoSaveFail         = "下单失败"
 	infoPayWayMissing    = "支付方式不存在，001！"
+	infoPayWayMissing2   = "支付方式不存在，002！"
 	infoPayConfigMissing = "配置错误，请联系管理员003！"
 	infoPayWayChoose     = "请选择支付方式！"
 	infoPayAmountBad     = "教育订单" // siteConfig[21][254]，注释里写「订单支付金额…」是源码误导
@@ -49,6 +52,16 @@ const (
 	infoPayOrderLog      = "支付旅游订单" // travel[13][34]
 	infoTravelRefund     = "旅游消费"
 )
+
+// paymentFileExists 对应 createPayForm 的 file_exists(api/payment/$code/$code.php)。
+func paymentFileExists(paycode string) bool {
+	root := os.Getenv("PHP_ROOT")
+	if root == "" || paycode == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, "api", "payment", paycode, paycode+".php"))
+	return err == nil
+}
 
 // execWrite 执行写 SQL（dsqlOper(..., "update") 口径：出错当作失败，不panic）。
 func (s *Service) execWrite(ctx context.Context, q string, args ...any) bool {
@@ -152,11 +165,19 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 	}
 
 	paycode := strings.Split(paytype, "$")[0]
-	// 本地 site_payment 为空：createtype=0 时 PHP 在 require 支付类/读配置阶段
-	// 就 die「支付方式不存在，001！」，早于下面所有 DELETE/INSERT。 Go 侧必须先
-	// 返回，避免失败请求污染 pay_log。
+	// createtype=0：先按 PHP 的顺序验证支付类文件与 site_payment 配置，
+	// 再动 pay_log。支付 SDK 的 get_code 出参不迁移（已知偏差），配置存在时
+	// 返回空 raw（PHP 多数渠道在 echo/die 后结束请求）。
 	if createtype != 1 {
-		return nil, &ajax.Raw{Body: infoPayWayMissing}
+		if !paymentFileExists(paycode) {
+			return nil, &ajax.Raw{Body: infoPayWayMissing2}
+		}
+		rows, ok := s.queryRows(ctx,
+			"SELECT `pay_config` FROM `"+s.prefix+"site_payment` WHERE `pay_code` = ? AND `state` = 1", paycode)
+		if !ok || len(rows) == 0 || !truthy(rows[0].str("pay_config")) {
+			return nil, &ajax.Raw{Body: infoPayWayMissing}
+		}
+		return nil, &ajax.Raw{Body: ""}
 	}
 	bank := ""
 	if i := strings.Index(paytype, "$"); i >= 0 {
