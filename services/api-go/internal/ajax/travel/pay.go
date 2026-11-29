@@ -1,10 +1,11 @@
 // pay.go 是 travel 批次6（#375）的 deal / pay / sweepcode / paySuccess。
 //
 // 来源 webroot/api/handlers/travel.class.php：
-//   deal       L6295-6632
-//   pay        L6801-7056
-//   sweepcode  L7060-7203
-//   paySuccess L7209-7427（内部调用，无独立 HTTP 入口）
+//
+//	deal       L6295-6632
+//	pay        L6801-7056
+//	sweepcode  L7060-7203
+//	paySuccess L7209-7427（内部调用，无独立 HTTP 入口）
 //
 // 写路径只做 L1（#355 / #375）。不注册 paySuccess 到路由（PHP 里它虽是 public
 // 方法，但 ajax.php 白名单没有该 action；独立调用只在 deal/pay 内部发生）。
@@ -25,26 +26,26 @@ import (
 )
 
 const (
-	infoStaffNoOrder    = "员工账号不可以下单，如需购买请使用普通账号提交！"
-	infoCountEmpty      = "数量不能为空"
-	infoBackAddrEmpty   = "请选择回寄地址"
-	infoAddrMissing     = "您已经申请，无需重复提交！"
-	infoVisaOwn         = "企业会员不可以购买自己的签证信息"
-	infoVisaMissing     = "签证信息不存在"
-	infoSaveDBFail      = "保存到数据时发生错误，请检查字段内容！"
-	infoSubmitOK        = "提交成功！"
-	infoOrderGone       = "订单不存在，或已经删除！"
-	infoSaveFail        = "下单失败"
-	infoPayWayMissing   = "支付方式不存在，001！"
+	infoStaffNoOrder     = "员工账号不可以下单，如需购买请使用普通账号提交！"
+	infoCountEmpty       = "数量不能为空"
+	infoBackAddrEmpty    = "请选择回寄地址"
+	infoAddrMissing      = "您已经申请，无需重复提交！"
+	infoVisaOwn          = "企业会员不可以购买自己的签证信息"
+	infoVisaMissing      = "签证信息不存在"
+	infoSaveDBFail       = "保存到数据时发生错误，请检查字段内容！"
+	infoSubmitOK         = "提交成功！"
+	infoOrderGone        = "订单不存在，或已经删除！"
+	infoSaveFail         = "下单失败"
+	infoPayWayMissing    = "支付方式不存在，001！"
 	infoPayConfigMissing = "配置错误，请联系管理员003！"
-	infoPayWayChoose    = "请选择支付方式！"
-	infoPayAmountBad    = "订单支付金额必须为整数或小数，小数点后不超过2位。"
-	infoOrderSubject    = "旅游订单"
-	infoScanSubject     = "扫码支付"
-	infoTravelIncome    = "旅游收入"
-	infoTravelSpend     = "旅游频道消费-"
+	infoPayWayChoose     = "请选择支付方式！"
+	infoPayAmountBad     = "订单支付金额必须为整数或小数，小数点后不超过2位。"
+	infoOrderSubject     = "旅游订单"
+	infoScanSubject      = "扫码支付"
+	infoTravelIncome     = "旅游收入"
+	infoTravelSpend      = "旅游频道消费-"
 	infoOrderPointRefund = "旅游订单退款"
-	infoTravelRefund    = "旅游消费"
+	infoTravelRefund     = "旅游消费"
 )
 
 // execWrite 执行写 SQL（dsqlOper(..., "update") 口径：出错当作失败，不panic）。

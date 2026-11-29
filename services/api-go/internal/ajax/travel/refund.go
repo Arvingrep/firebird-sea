@@ -633,9 +633,9 @@ func numericSQL(s string) string {
 }
 
 const (
-	infoQuanEmpty          = "请输入要消费的旅游券密码！"
-	infoQuanBalanceShort   = "您的账户余额不足，无法撤消，请先充值！"
-	infoQuanCancelLog      = "撤消旅游券："
+	infoQuanEmpty           = "请输入要消费的旅游券密码！"
+	infoQuanBalanceShort    = "您的账户余额不足，无法撤消，请先充值！"
+	infoQuanCancelLog       = "撤消旅游券："
 	infoQuanCancelFreezeLog = "旅游券撤消后冻结："
-	infoQuanConsumeLog     = "旅游券消费："
+	infoQuanConsumeLog      = "旅游券消费："
 )
