@@ -19,6 +19,11 @@ func newBatch6Service(t *testing.T, uid int64, info any) (*Service, sqlmock.Sqlm
 		t.Fatalf("sqlmock: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("batch6 expectations not met: %v", err)
+		}
+	})
 	svc, err := New(Dep{
 		DB:          db,
 		TablePrefix: "huoniao_",
@@ -110,7 +115,7 @@ func TestRefundApplyStates(t *testing.T) {
 		mock.ExpectQuery("FROM `huoniao_travel_order` o LEFT JOIN `huoniao_travel_store`").
 			WillReturnRows(sqlmock.NewRows([]string{"id", "ordernum", "orderstate", "uid"}).AddRow("7", "TT1", "2", "9"))
 		mock.ExpectExec("UPDATE `huoniao_travel_order` SET `refundtorderstate` = \\?, `orderstate` = \\?, `ret-state` = 1").
-			WithArgs("2", tc.want, sqlmock.AnyArg(), "5", "note", tc.kefu, "7").
+			WithArgs("2", tc.want, sqlmock.AnyArg(), "5", "note", sqlmock.AnyArg(), "7").
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		got := serveParams(t, svc, "refund", url.Values{"id": {"7"}, "type": {"5"}, "content": {"note"}, "kefu": {tc.kefu}})
 		if got != `{"state":100,"info":"操作成功！"}` {

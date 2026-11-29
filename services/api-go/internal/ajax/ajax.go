@@ -59,6 +59,9 @@ type Raw struct {
 	Body string
 	// ContentType 为空取 PHP 的默认值 text/html; charset=utf-8。
 	ContentType string
+	// Status/Location 对应 PHP 的 header("location:..."); die：默认 200 无跳转。
+	Status   int
+	Location string
 }
 
 // Request 是处理函数看到的请求。
@@ -136,6 +139,12 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			contentType = "text/html; charset=utf-8"
 		}
 		w.Header().Set("Content-Type", contentType)
+		if response.Raw.Location != "" {
+			w.Header().Set("Location", response.Raw.Location)
+		}
+		if response.Raw.Status != 0 {
+			w.WriteHeader(response.Raw.Status)
+		}
 		_, _ = w.Write([]byte(response.Raw.Body))
 		return
 	}

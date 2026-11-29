@@ -39,12 +39,13 @@ const (
 	infoPayWayMissing    = "支付方式不存在，001！"
 	infoPayConfigMissing = "配置错误，请联系管理员003！"
 	infoPayWayChoose     = "请选择支付方式！"
-	infoPayAmountBad     = "订单支付金额必须为整数或小数，小数点后不超过2位。"
+	infoPayAmountBad     = "教育订单" // siteConfig[21][254]，注释里写「订单支付金额…」是源码误导
 	infoOrderSubject     = "旅游订单"
 	infoScanSubject      = "扫码支付"
 	infoTravelIncome     = "旅游收入"
 	infoTravelSpend      = "旅游频道消费-"
 	infoOrderPointRefund = "旅游订单退款"
+	infoPayOrderLog      = "支付旅游订单" // travel[13][34]
 	infoTravelRefund     = "旅游消费"
 )
 
@@ -309,7 +310,7 @@ func (s *Service) paySuccessInternal(req *ajax.Request, ordernums, paytype strin
 		if phpFloatVal(upoint) > 0 {
 			s.execWrite(ctx, "UPDATE `"+s.prefix+"member` SET `point` = `point` - ? WHERE `id` = ?", upoint, userid)
 			balance := s.memberField(req, userid, "point")
-			info := infoOrderPointRefund + value
+			info := infoPayOrderLog + value
 			s.execWrite(ctx,
 				"INSERT INTO `"+s.prefix+"member_point` (`userid`, `type`, `amount`, `info`, `date`,`ctype`,`balance`) VALUES (?, '0', ?, ?, ?, 'xiaofei', ?)",
 				userid, upoint, info, date, balance)
@@ -325,7 +326,7 @@ func (s *Service) paySuccessInternal(req *ajax.Request, ordernums, paytype strin
 		if phpFloatVal(ubalance) > 0 {
 			pid := s.payLogID(ctx, value)
 			usermoney := s.memberField(req, userid, "money")
-			info := infoOrderPointRefund + value
+			info := infoPayOrderLog + value
 			s.execWrite(ctx,
 				"INSERT INTO `"+s.prefix+"member_money` (`userid`, `type`, `amount`, `info`, `date`,`ordertype`,`ctype`,`pid`,`urlParam`,`title`,`ordernum`,`balance`) VALUES (?, '0', ?, ?, ?, 'travel', 'xiaofei', ?, ?, ?, ?, ?)",
 				userid, totalPrice, info, date, pid, urlParam, infoTravelSpend+typeNameOf(typ), value, usermoney)
@@ -445,7 +446,7 @@ func (s *Service) deal(req *ajax.Request) ajax.Response {
 
 	store := ""
 	price := 0.0
-	orderprice := any(nil) // PHP 的 $orderprice 在部分分支未赋值 → NULL
+	orderprice := any("") // PHP 未赋值变量在 SQL 单引号字面量里插成空串（非 NULL）
 	pricepoint := 0.0
 
 	switch typ {
@@ -686,8 +687,10 @@ func (s *Service) pay(req *ajax.Request) ajax.Response {
 	pc := s.payCheckImpl(&sub)
 	pcOK, _ := pc.(string)
 	if pcOK != dsqlUpdateOK || total.State != ajax.StateOK {
+		loc := s.urlOfRaw(ctx, reqHost(req), "service", "member", "type", "user",
+			"template", "order", "module", "travel")
 		return ajax.Response{State: stateParamFailed, Info: "",
-			Raw: &ajax.Raw{Body: ""}}
+			Raw: &ajax.Raw{Body: "", Status: http.StatusFound, Location: loc}}
 	}
 	amountText := asString(total.Info)
 	payTotalAmount := phpFloatVal(amountText)
@@ -869,9 +872,10 @@ func (s *Service) sweepcode(req *ajax.Request) ajax.Response {
 		ordernum = createOrdernum()
 	}
 	if isMobile(req.HTTP) && final == 0 {
-		_ = s.urlOfRaw(ctx, reqHost(req), "service", "member", "type", "user",
+		loc := s.urlOfRaw(ctx, reqHost(req), "service", "member", "type", "user",
 			"template", "pay", "param", "ordernum="+ordernum+"&ordertype=deposit")
-		return ajax.Response{State: stateParamFailed, Info: "", Raw: &ajax.Raw{Body: ""}}
+		return ajax.Response{State: stateParamFailed, Info: "",
+			Raw: &ajax.Raw{Body: "", Status: http.StatusFound, Location: loc}}
 	}
 	order, raw := s.createPayForm(req, ordernum, amount, paytype, infoScanSubject, 0)
 	if raw != nil {

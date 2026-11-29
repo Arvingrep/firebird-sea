@@ -111,7 +111,7 @@ func (s *Service) insertMemberPoint(ctx context.Context, userid, typ, amount, in
 // returnPointTravel 复刻 (new member())->returnPoint('travel',...) 的用户分支。
 // cfg_returnPointState=1、cfg_returnPoint_travel=3；商家入账分支因
 // $cfg_ruzhangPointFee_travel 未定义（null → 0）不可达。
-func (s *Service) returnPointTravel(req *ajax.Request, userid, amount, bAmount string, buid int64) {
+func (s *Service) returnPointTravel(req *ajax.Request, userid, amount, bAmount, ordernum string, buid int64) {
 	_ = bAmount
 	_ = buid
 	if phpInt64(userid) == 0 {
@@ -133,7 +133,7 @@ func (s *Service) returnPointTravel(req *ajax.Request, userid, amount, bAmount s
 		return
 	}
 	s.insertMemberPoint(ctx, userid, "1", strconv.FormatInt(point, 10),
-		"旅游订单返积分："+createOrdernum(), strconv.FormatInt(time.Now().Unix(), 10), "zengsong", balance)
+		"旅游订单返积分："+ordernum, strconv.FormatInt(time.Now().Unix(), 10), "zengsong", balance)
 }
 
 // operOrder 操作订单状态（travel.class.php:8077-8223，写）。
@@ -370,9 +370,6 @@ func (s *Service) useQuan(req *ajax.Request) ajax.Response {
 	}
 	now := time.Now().Unix()
 	success := 0
-	cityID := s.cityID(ctx, req, "")
-	fzFee := s.cityCommissionTravel(ctx, cityID)
-
 	for _, value := range strings.Split(codes, ",") {
 		sub := *req
 		sub.Params = url.Values{}
@@ -382,7 +379,9 @@ func (s *Service) useQuan(req *ajax.Request) ajax.Response {
 		sub.Params.Set("code", value)
 		sub.ParamsEscaped = sub.Params
 		verify := s.verifyQuan(&sub)
-		if verify.State == ajax.StateOK { // PHP is_array($verify) 的成功分支
+		// PHP `if(!is_array($verify))`：成功/错误数组都跳过，只有隐式 null
+		//（verifyQuan 的 type3 未过期分支）落到消费逻辑；Go 用 102 表示 null。
+		if verify.State != stateNoData {
 			continue
 		}
 		if !s.execWrite(ctx, "UPDATE `"+s.prefix+"travelquan` SET `usedate` = ? WHERE `cardnum` = ?", now, value) {
@@ -398,6 +397,13 @@ func (s *Service) useQuan(req *ajax.Request) ajax.Response {
 		r := rows[0]
 		orderid, ordernum := r.str("orderid"), r.str("ordernum")
 		buyerID := r.str("userid")
+		storeRows, _ := s.queryRows(ctx,
+			"SELECT `cityid` FROM `"+s.prefix+"travel_store` WHERE `id` = ?", r.str("store"))
+		cityID := s.cityID(ctx, req, "")
+		if len(storeRows) > 0 {
+			cityID = int(phpInt64(storeRows[0].str("cityid")))
+		}
+		fzFee := s.cityCommissionTravel(ctx, cityID)
 		unused := s.countRows(ctx,
 			"SELECT `id` FROM `"+s.prefix+"travelquan` WHERE `orderid` = (SELECT `orderid` FROM `"+s.prefix+"travelquan` WHERE `cardnum` = ?) AND `usedate` = 0", value)
 		if unused == 0 {
@@ -450,7 +456,7 @@ func (s *Service) useQuan(req *ajax.Request) ajax.Response {
 			sellerID, phpFloatString(totalPriceNet), infoQuanConsumeLog+value, now, cityID,
 			phpFloatString(fztotal), phpFloatString(fee-fztotal), usermoney)
 		s.substationAmount(ctx, lastID, cityID)
-		s.returnPointTravel(req, buyerID, phpFloatString(totalPrice), phpFloatString(totalPriceNet), uid)
+		s.returnPointTravel(req, buyerID, phpFloatString(totalPrice), phpFloatString(totalPriceNet), ordernum, 0)
 	}
 	if success > 0 {
 		return respOK(infoQuanConsumeOK)
@@ -568,13 +574,27 @@ func (s *Service) receipt(req *ajax.Request) ajax.Response {
 
 	ordernum, orderid, buyerID := r.str("ordernum"), r.str("id"), r.str("userid")
 	typ := r.str("type")
-	detail := detailCall(req, r.str("proid"), s.visaDetail)
-	if typ == "1" {
-		detail = detailCall(req, r.str("proid"), s.ticketDetail)
-	} else if typ == "2" {
-		detail = detailCall(req, r.str("proid"), s.agencyDetail)
+	productID := r.str("proid")
+	if typ == "1" || typ == "2" {
+		info, _ := s.queryRows(ctx,
+			"SELECT `ticketid` FROM `"+s.prefix+"travel_ticketinfo` WHERE `id` = ?", productID)
+		if len(info) > 0 {
+			productID = info[0].str("ticketid")
+		}
 	} else if typ == "3" {
-		detail = detailCall(req, r.str("proid"), s.hotelDetail)
+		info, _ := s.queryRows(ctx,
+			"SELECT `hotelid` FROM `"+s.prefix+"travel_hotelroom` WHERE `id` = ?", productID)
+		if len(info) > 0 {
+			productID = info[0].str("hotelid")
+		}
+	}
+	detail := detailCall(req, productID, s.visaDetail)
+	if typ == "1" {
+		detail = detailCall(req, productID, s.ticketDetail)
+	} else if typ == "2" {
+		detail = detailCall(req, productID, s.agencyDetail)
+	} else if typ == "3" {
+		detail = detailCall(req, productID, s.hotelDetail)
 		s.execWrite(ctx, "UPDATE `"+s.prefix+"travel_hotelroom` SET `valid` = 0 WHERE `id` = ?", r.str("proid"))
 	}
 	sellerID := asString(fieldOf(fieldOf(detail, "store"), "userid"))
@@ -588,7 +608,7 @@ func (s *Service) receipt(req *ajax.Request) ajax.Response {
 		balance := s.memberField(req, buyerID, "money")
 		s.execWrite(ctx,
 			"INSERT INTO `"+s.prefix+"member_money` (`userid`, `type`, `amount`, `info`, `date`,`ordertype`,`ctype`,`pid`,`urlParam`,`title`,`ordernum`,`balance`) VALUES (?, '0', ?, ?, ?, 'travel', 'xiaofei', ?, ?, ?, ?, ?)",
-			buyerID, ms, infoOrderPointRefund+ordernum, now, pid, urlParam,
+			buyerID, ms, infoPayOrderLog+ordernum, now, pid, urlParam,
 			infoTravelSpend+typeNameOf(typ), ordernum, balance)
 	}
 	s.execWrite(ctx, "UPDATE `"+s.prefix+"travelquan` SET `usedate` = ? WHERE `orderid` = ?", now, orderid)
@@ -619,7 +639,7 @@ func (s *Service) receipt(req *ajax.Request) ajax.Response {
 		s.substationAmount(ctx, lastID, cityID)
 	}
 	// PHP 形参错位：bAmount=$uid（卖家 uid），buid 缺省 0 → 商家入账积分分支不触发。
-	s.returnPointTravel(req, buyerID, phpFloatString(totalPayPrice), sellerID, 0)
+	s.returnPointTravel(req, buyerID, phpFloatString(totalPayPrice), sellerID, ordernum, 0)
 	return respOK(infoReceiptOK)
 }
 
