@@ -606,7 +606,9 @@ func (s *Service) deal(req *ajax.Request) ajax.Response {
 			price, _ = strconv.ParseFloat(fmt.Sprintf("%.2f", price-pointPrice), 64)
 		}
 	default:
-		return respFail(infoTicketMissing)
+		// PHP deal 的 if/elseif(1..4) 无 else：未知 type 不拦，store/price/
+		// orderprice 保持初始值（""、0），继续走 INSERT；失败返回「下单失败」。
+		// 不能用 default 门禁返回 101，那会偏离 PHP。
 	}
 
 	ordernum := createOrdernum()

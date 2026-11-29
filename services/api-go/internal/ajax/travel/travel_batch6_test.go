@@ -405,3 +405,19 @@ func TestDealHotelSpecialtimeNumericTimestamp(t *testing.T) {
 		t.Fatalf("deal 响应 = %s（应 state=100 且特价 50.00）", got)
 	}
 }
+
+// TestDealUnknownTypeContinuesToInsert 回归 R9 P2：PHP deal 的 if/elseif(1..4)
+// 无 else，未知 type 不拦，继续 INSERT 失败返回「下单失败」。Go 曾加 default 门禁
+// 返回「门票信息不存在」，偏离 PHP。断言 type=99 走到 INSERT 并吞失败。
+func TestDealUnknownTypeContinuesToInsert(t *testing.T) {
+	svc, mock, _ := newBatch6Tracked(t, 1, map[string]any{"id": "1", "is_staff": 0, "point": "0", "money": "0"})
+	mock.ExpectExec("INSERT INTO `huoniao_travel_order`").
+		WithArgs(sqlmock.AnyArg(), "", 1, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "0", 99, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), "0").
+		WillReturnError(errors.New("insert failed"))
+	got := serveParams(t, svc, "deal", url.Values{
+		"type": {"99"}, "proid": {"1"}, "procount": {"1"},
+	})
+	if got != `{"state":101,"info":"下单失败"}` {
+		t.Fatalf("deal type=99 响应 = %s（应走到 INSERT 失败「下单失败」）", got)
+	}
+}
