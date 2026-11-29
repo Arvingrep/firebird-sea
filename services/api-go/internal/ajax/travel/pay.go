@@ -165,10 +165,11 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 	}
 
 	paycode := strings.Split(paytype, "$")[0]
-	// createtype=0：先按 PHP 的顺序验证支付类文件与 site_payment 配置，
-	// 通过后继续组装 order 并写 pay_log（PHP common.func.php:7123-7266）。
-	// 只有最后的第三方 SDK get_code 出参不迁移（Go 侧无 SDK 依赖）；配置存在的
-	// createtype=0 分支在函数末尾写完后返回空 raw，等同 PHP 的 echo/die 空 body。
+	// createtype=0：先按 PHP 的顺序验证支付类文件与 site_payment 配置。
+	// 支付 SDK 的 get_code 出参不迁移（Go 侧无 SDK 依赖，见 issue #375 / D-9）：
+	// 该分支的终点——发起第三方支付——无法在 Go 侧完成，且白名单不开放批次6、
+	// 本地 site_payment 恒空，故配置存在时提前返回空 raw，不写 pay_log，避免
+	// 留下无法发起支付的孤儿记录。这是 L1-only 下有意的迁移边界。
 	if createtype != 1 {
 		if !paymentFileExists(paycode) {
 			return nil, &ajax.Raw{Body: infoPayWayMissing2}
@@ -178,6 +179,7 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 		if !ok || len(rows) == 0 || !truthy(rows[0].str("pay_config")) {
 			return nil, &ajax.Raw{Body: infoPayWayMissing}
 		}
+		return nil, &ajax.Raw{Body: ""}
 	}
 	bank := ""
 	if i := strings.Index(paytype, "$"); i >= 0 {
@@ -248,11 +250,6 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 			paycode, fmt.Sprintf("%.2f", price), paramData, ptCharge, order_sn)
 	}
 
-	// createtype=0：PHP 在此调用 $pay->get_code() 回显支付表单并 die。SDK 出参
-	// 不迁移，但订单/pay_log 已按 PHP 落库；这里返回空 raw 复刻 die 的空 body。
-	if createtype != 1 {
-		return nil, &ajax.Raw{Body: ""}
-	}
 	return order, nil
 }
 

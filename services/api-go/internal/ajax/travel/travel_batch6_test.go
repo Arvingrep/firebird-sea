@@ -309,18 +309,48 @@ func TestRefundPayBonusLiteral(t *testing.T) {
 
 func TestCancelQuanSQLStringOffset(t *testing.T) {
 	svc, mock, log := newBatch6Tracked(t, 9, map[string]any{"id": "9", "money": "100", "freeze": "0"})
+	// cityID=0：cityCommissionTravel 查 site_city.config 落空 → 默认 15%；
+	// SQL 错误串的 "{" 列值使 orderprice=fee=net=0。所有写操作全部 Expect 并断言
+	// 金额，避免「未 mock 的写被 sqlmock 拒绝、错误被吞、测试假绿」。
+	mock.ExpectQuery("SELECT `config` FROM `huoniao_site_city` WHERE `cid` = \\?").
+		WillReturnRows(sqlmock.NewRows([]string{"config"}))
 	mock.ExpectQuery("SELECT q.`cardnum`, o.`id`, o.`orderprice`, o.`userid`, o.`balance`, o.`payprice` FROM `huoniao_travelquan` q").
 		WithArgs("7").
 		WillReturnError(errors.New("SQLSTATE[42S22]: Column not found: 'uid'"))
+	mock.ExpectExec("UPDATE `huoniao_member` SET `money` = `money` -").
+		WithArgs("0", "9").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_site_city` SET `money` = `money` -").
+		WithArgs("0", sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO `huoniao_member_money`").
-		WithArgs("9", sqlmock.AnyArg(), "撤消旅游券：{", sqlmock.AnyArg(), "100").
+		WithArgs("9", "0", "撤消旅游券：{", sqlmock.AnyArg(), "100").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("UPDATE `huoniao_travelquan` SET `usedate` = 0").
+		WithArgs("7").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `orderstate` = 1").
+		WithArgs("{").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE `huoniao_member` SET `freeze` = `freeze` +").
+		WithArgs("0", "{").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO `huoniao_member_money`").
+		WithArgs("{", "0", "旅游券撤消后冻结：{", sqlmock.AnyArg(), "0").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	got := serveParams(t, svc, "cancelQuan", url.Values{"ids": {"7"}})
 	if got != `{"state":100,"info":"操作成功！"}` {
 		t.Fatalf("got %s", got)
 	}
-	if !hasSQL(log, "UPDATE `huoniao_travel_order` SET `orderstate` = 1") {
-		t.Fatal("cancelQuan 缺少订单状态回滚 SQL")
+	for _, needle := range []string{
+		"UPDATE `huoniao_member` SET `money` = `money` -",
+		"UPDATE `huoniao_travelquan` SET `usedate` = 0",
+		"UPDATE `huoniao_travel_order` SET `orderstate` = 1",
+		"UPDATE `huoniao_member` SET `freeze` = `freeze` +",
+	} {
+		if !hasSQL(log, needle) {
+			t.Fatalf("cancelQuan 缺少关键 SQL: %s", needle)
+		}
 	}
 }
 
