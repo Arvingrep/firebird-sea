@@ -4,7 +4,10 @@ package travel
 
 import (
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
@@ -169,3 +172,132 @@ func TestCurrencyHelpers(t *testing.T) {
 }
 
 var _ = sql.ErrNoRows
+
+// —— 写路径 L1：关键资金分支的 SQL/参数断言 ——
+
+func newBatch6Tracked(t *testing.T, uid int64, info map[string]any) (*Service, sqlmock.Sqlmock, *[]string) {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Errorf("batch6 tracked expectations not met: %v", err)
+		}
+	})
+	inner, ok := mock.(driver.Conn)
+	if !ok {
+		t.Fatalf("sqlmock 未实现 driver.Conn")
+	}
+	log := &[]string{}
+	svc, err := New(Dep{
+		DB: func() *sql.DB {
+			d := sql.OpenDB(&recorderConnector{inner: inner, log: log})
+			d.SetMaxOpenConns(1)
+			return d
+		}(),
+		TablePrefix: "huoniao_",
+		MemberDetail: func(req *ajax.Request) ajax.Response {
+			return ajax.Response{State: ajax.StateOK, Info: info}
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if uid > 0 {
+		svc.ident = fakeIdentity{uid: uid}
+	}
+	return svc, mock, log
+}
+
+func hasSQL(log *[]string, needle string) bool {
+	for _, q := range *log {
+		if strings.Contains(q, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPaySuccessWritesUsePayOrderLog(t *testing.T) {
+	svc, mock, log := newBatch6Tracked(t, 1, map[string]any{"id": "1", "point": "10", "money": "20"})
+	mock.ExpectQuery("SELECT `id`, `userid`, `point`, `balance`, `payprice`, `paydate`, `proid`, `procount`, `orderprice`, `type`, `walktime`, `departuretime` FROM `huoniao_travel_order`").
+		WithArgs("TT1").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "userid", "point", "balance", "payprice", "paydate", "proid", "procount", "orderprice", "type", "walktime", "departuretime"}).
+			AddRow("7", "1", "5", "10", "20", "0", "3", "2", "100", "3", "0", "0"))
+	mock.ExpectQuery("SELECT `id`, `title`, `hotelid` FROM `huoniao_travel_hotelroom`").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "title", "hotelid"}).AddRow("3", "房间", "9"))
+	mock.ExpectExec("INSERT INTO `huoniao_member_point`").
+		WithArgs("1", "5", "支付旅游订单TT1", sqlmock.AnyArg(), "10").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO `huoniao_travelquan`").
+		WithArgs("7", sqlmock.AnyArg(), sqlmock.AnyArg(), "0").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	got := serveParams(t, svc, "paySuccess", url.Values{"ordernum": {"TT1"}, "paytype": {"point,money"}})
+	if got != `{"state":102,"info":"No data!"}` {
+		t.Fatalf("got %s", got)
+	}
+	for _, needle := range []string{
+		"UPDATE `huoniao_travel_order` SET `orderstate` = 1",
+		"UPDATE `huoniao_travel_hotelroom` SET `valid` = 1",
+		"INSERT INTO `huoniao_member_money`",
+		"INSERT INTO `huoniao_travelquan`",
+	} {
+		if !hasSQL(log, needle) {
+			t.Fatalf("paySuccess 缺少关键 SQL: %s", needle)
+		}
+	}
+}
+
+func TestRefundPayBonusLiteral(t *testing.T) {
+	svc, mock, log := newBatch6Tracked(t, 9, map[string]any{"id": "9", "is_staff": 0, "money": "0", "point": "0", "bonus": "7"})
+	cols := []string{"id", "ordernum", "point", "proid", "type", "balance", "payprice", "paytype", "procount", "userid"}
+	mock.ExpectQuery("SELECT o.`id`, o.`ordernum`, o.`point`, o.`proid`, o.`type`, o.`balance`, o.`payprice`, o.`paytype`, o.`procount`, o.`userid` FROM `huoniao_travel_order` o LEFT JOIN `huoniao_travel_store`").
+		WithArgs("7", sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows(cols).AddRow("7", "TT1", "0", "3", "1", "0", "5", "huoniao_bonus", "1", "1"))
+	mock.ExpectExec("UPDATE `huoniao_travel_order` SET `ret-state` = 0, `orderstate` = 9").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO `huoniao_member_bonus`").
+		WithArgs("1", "5", "旅游订单退回(消费金退款:$payprice)：$ordernum", sqlmock.AnyArg(), "7").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	got := serveParams(t, svc, "refundPay", url.Values{"id": {"7"}})
+	if got != `{"state":100,"info":"退款成功！"}` {
+		t.Fatalf("got %s", got)
+	}
+	if !hasSQL(log, "UPDATE `huoniao_member` SET `bonus` = `bonus` +") {
+		t.Fatal("bonus 分支缺少 UPDATE member.bonus")
+	}
+}
+
+func TestCancelQuanSQLStringOffset(t *testing.T) {
+	svc, mock, log := newBatch6Tracked(t, 9, map[string]any{"id": "9", "money": "100", "freeze": "0"})
+	mock.ExpectQuery("SELECT q.`cardnum`, o.`id`, o.`orderprice`, o.`userid`, o.`balance`, o.`payprice` FROM `huoniao_travelquan` q").
+		WithArgs("7").
+		WillReturnError(errors.New("SQLSTATE[42S22]: Column not found: 'uid'"))
+	mock.ExpectExec("INSERT INTO `huoniao_member_money`").
+		WithArgs("9", sqlmock.AnyArg(), "撤消旅游券：{", sqlmock.AnyArg(), "100").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	got := serveParams(t, svc, "cancelQuan", url.Values{"ids": {"7"}})
+	if got != `{"state":100,"info":"操作成功！"}` {
+		t.Fatalf("got %s", got)
+	}
+	if !hasSQL(log, "UPDATE `huoniao_travel_order` SET `orderstate` = 1") {
+		t.Fatal("cancelQuan 缺少订单状态回滚 SQL")
+	}
+}
+
+func TestCreatePayFormEarlyDie(t *testing.T) {
+	svc, _, log := newBatch6Tracked(t, 1, map[string]any{"id": "1"})
+	req := &ajax.Request{Service: "travel", Action: "sweepcode",
+		Params:        url.Values{"ordernum": {"TT1"}, "paytype": {"__missing__"}},
+		ParamsEscaped: url.Values{"ordernum": {"TT1"}, "paytype": {"__missing__"}}}
+	_, raw := svc.createPayForm(req, "TT1", 50, "__missing__", "扫码支付", 0)
+	if raw == nil || raw.Body != "支付方式不存在，001！" {
+		t.Fatalf("raw = %+v", raw)
+	}
+	if hasSQL(log, "DELETE FROM `huoniao_pay_log`") || hasSQL(log, "INSERT INTO `huoniao_pay_log`") {
+		t.Fatal("支付失败路径不应写 pay_log")
+	}
+}

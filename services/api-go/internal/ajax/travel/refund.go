@@ -200,9 +200,20 @@ func (s *Service) operOrder(req *ajax.Request) ajax.Response {
 
 	urlParam := phpSerializeValue(newOmapFrom(
 		"service", "member", "type", "user", "template", "orderdetail", "action", "travel", "id", id))
-	// $money 在构造 $tuikuan 时未赋值 → money_amount 为空。
-	tuikuan := phpSerializeValue(newOmapFrom(
-		"paytype", "", "truemoneysy", "0", "money_amount", "", "point", point, "refrunddate", "0", "refrundno", "0"))
+	// $money 在构造 $tuikuan 时未赋值 → money_amount=null；布尔/零是 int，
+	// $point 来自 DB 是字符串。
+	payName := ""
+	if truthy(point) {
+		payName = "积分"
+	}
+	tuikuanMap := newOmap()
+	tuikuanMap.set("paytype", payName)
+	tuikuanMap.set("truemoneysy", 0)
+	tuikuanMap.set("money_amount", nil)
+	tuikuanMap.set("point", point)
+	tuikuanMap.set("refrunddate", 0)
+	tuikuanMap.set("refrundno", 0)
+	tuikuan := phpSerializeValue(tuikuanMap)
 
 	money := phpFloatVal(balance) + phpFloatVal(payprice)
 	if money > 0 {
@@ -628,9 +639,11 @@ func (s *Service) receipt(req *ajax.Request) ajax.Response {
 		ms := phpFloatString(net)
 		s.execWrite(ctx, "UPDATE `"+s.prefix+"member` SET `money` = `money` + ? WHERE `id` = ?", ms, sellerID)
 		balance := s.memberField(req, sellerID, "money")
+		sellerURLParam := phpSerializeValue(newOmapFrom(
+			"service", "member", "template", "orderdetail", "action", "travel", "id", orderid))
 		s.execWrite(ctx,
 			"INSERT INTO `"+s.prefix+"member_money` (`userid`, `type`, `amount`, `info`, `date`,`ordertype`,`ctype`,`pid`,`urlParam`,`title`,`ordernum`,`balance`) VALUES (?, '1', ?, ?, ?, 'travel', 'shangpinxiaoshou', ?, ?, ?, ?, ?)",
-			sellerID, ms, infoOrderPointRefund+ordernum, now, pid, urlParam,
+			sellerID, ms, infoPayOrderLog+ordernum, now, pid, sellerURLParam,
 			"旅游频道收入-"+typeNameOf(typ), ordernum, balance)
 		s.execWrite(ctx, "UPDATE `"+s.prefix+"site_city` SET `money` = `money` + ? WHERE `cid` = ?", phpFloatString(fztotal), cityID)
 		lastID := s.execInsert(ctx,

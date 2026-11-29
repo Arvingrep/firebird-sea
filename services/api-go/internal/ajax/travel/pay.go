@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -151,6 +152,12 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 	}
 
 	paycode := strings.Split(paytype, "$")[0]
+	// 本地 site_payment 为空：createtype=0 时 PHP 在 require 支付类/读配置阶段
+	// 就 die「支付方式不存在，001！」，早于下面所有 DELETE/INSERT。 Go 侧必须先
+	// 返回，避免失败请求污染 pay_log。
+	if createtype != 1 {
+		return nil, &ajax.Raw{Body: infoPayWayMissing}
+	}
 	bank := ""
 	if i := strings.Index(paytype, "$"); i >= 0 {
 		bank = paytype[i+1:]
@@ -220,10 +227,7 @@ func (s *Service) createPayForm(req *ajax.Request, ordernum string, price float6
 			paycode, fmt.Sprintf("%.2f", price), paramData, ptCharge, order_sn)
 	}
 
-	if createtype == 1 {
-		return order, nil
-	}
-	return nil, &ajax.Raw{Body: infoPayWayMissing}
+	return order, nil
 }
 
 // paySuccessInternal 复刻 paySuccess()：$ordernums 逗号串，$paytype 支付类型串。
@@ -652,7 +656,16 @@ func (s *Service) successURL(req *ajax.Request, ordernum string, typ int) ajax.R
 			tmpl = "payreturn"
 		}
 	}
-	u := s.urlOfRaw(ctx, host, "service", "travel", "template", tmpl, "param", "ordernum="+ordernum)
+	var u string
+	if isMobile(req.HTTP) && typ == 4 {
+		// PHP 的 payreturn 分支把 ordernum 放在命名参数而非 param= 里。
+		u = s.urlOfRaw(ctx, host, "service", "travel", "template", tmpl, "ordernum", ordernum)
+	} else if isMobile(req.HTTP) {
+		u = s.urlOfRaw(ctx, host, "service", "travel", "template", tmpl, "param", "ordernum="+ordernum)
+	} else {
+		u = s.urlOfRaw(ctx, host, "service", "travel", "template", tmpl,
+			"param", "ordernum="+ordernum+"&type="+strconv.Itoa(typ))
+	}
 	return ajax.Response{State: ajax.StateOK, Info: u}
 }
 
@@ -872,8 +885,14 @@ func (s *Service) sweepcode(req *ajax.Request) ajax.Response {
 		ordernum = createOrdernum()
 	}
 	if isMobile(req.HTTP) && final == 0 {
+		q := url.Values{}
+		for k, vs := range orig {
+			q[k] = vs
+		}
+		q.Set("ordernum", ordernum)
+		q.Set("ordertype", "deposit")
 		loc := s.urlOfRaw(ctx, reqHost(req), "service", "member", "type", "user",
-			"template", "pay", "param", "ordernum="+ordernum+"&ordertype=deposit")
+			"template", "pay", "param", q.Encode())
 		return ajax.Response{State: stateParamFailed, Info: "",
 			Raw: &ajax.Raw{Body: "", Status: http.StatusFound, Location: loc}}
 	}
