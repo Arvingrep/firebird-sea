@@ -182,7 +182,10 @@ func (s *Service) operOrder(req *ajax.Request) ajax.Response {
 	point, balance, payprice := r.str("point"), r.str("balance"), r.str("payprice")
 	ordernum, typ, procount, proid, walktime := r.str("ordernum"), r.str("type"), r.str("procount"), r.str("proid"), r.str("walktime")
 
-	now1 := time.Date(time.Now().Year(), time.Now().Month(), time.Now().Day(), 0, 0, 0, 0, gmt8).Unix()
+	// PHP travel.class.php:8129 用站点时区（Etc/GMT-8 = UTC+8）的当天零点。
+	// time.Now().Year()/Month()/Day() 取宿主本地日历，UTC 主机凌晨会早一天，
+	// 错误地允许取消昨天订单；todayStart() 固定用 gmt8 取日期。
+	now1 := todayStart()
 	if typ == "3" {
 		if phpInt64(walktime) < now1 {
 			return ajax.Response{State: stateParamFailed, Info: infoOverdueCancel}

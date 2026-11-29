@@ -755,7 +755,9 @@ func (s *Service) pay(req *ajax.Request) ajax.Response {
 	}
 
 	// $point 恒空（源码注释掉）→ 只有 balance 分支可达。
-	if useBalance && balance > 0 {
+	// PHP 用 !empty($balance)（travel.class.php:6865）：负数余额也算真，
+	// 与同文件 sweepcode 分支的 balance != 0 同口径，不能用 > 0。
+	if useBalance && balance != 0 {
 		balanceMoney := balance
 		for _, value := range ordernums {
 			rows, ok := s.queryRows(ctx,
