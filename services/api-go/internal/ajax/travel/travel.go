@@ -241,4 +241,22 @@ func Register(router *ajax.Router, s *Service) {
 	router.Register("travel", "verifyQuan", s.verifyQuan)
 	router.Register("travel", "delOrder", s.delOrder)
 	router.Register("travel", "oneKeyContinued", s.oneKeyContinued)
+
+	// 批次6（#375）：支付/退款/资金写 11 个（写路径仅 L1；go.actions 白名单不动）。
+	router.Register("travel", "deal", s.deal)
+	router.Register("travel", "pay", s.pay)
+	router.Register("travel", "sweepcode", s.sweepcode)
+	router.Register("travel", "operOrder", s.operOrder)
+	router.Register("travel", "refund", s.refund)
+	router.Register("travel", "refundPay", s.refundPay)
+	router.Register("travel", "refuseRefund", s.refuseRefund)
+	router.Register("travel", "useQuan", s.useQuan)
+	router.Register("travel", "cancelQuan", s.cancelQuan)
+	router.Register("travel", "receipt", s.receipt)
+	// paySuccess 在 PHP 里是 public 方法但无返回值（null → 102）；入口只从
+	// deal/pay 内部调用，白名单不含它。这里保留 router 注册以对齐 action 面。
+	router.Register("travel", "paySuccess", func(req *ajax.Request) ajax.Response {
+		s.paySuccessInternal(req, req.Params.Get("ordernum"), req.Params.Get("paytype"))
+		return respNoData()
+	})
 }
